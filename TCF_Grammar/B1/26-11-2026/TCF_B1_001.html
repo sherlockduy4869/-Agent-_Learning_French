@@ -183,6 +183,11 @@ body.paged:not(.graded) .q-text{font-size:18px}
 .modal h3{margin:0 0 8px}
 .modal p{margin:0 0 18px;color:var(--muted)}
 .modal .acts{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+/* Pause: opaque screen, the questions stay hidden while the timer is stopped */
+.pause-bg{background:var(--bg)}
+.pause-box{text-align:center}
+.pause-box .acts{justify-content:center}
+.pause-time{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--accent);margin:6px 0 14px}
 
 @media (max-width:860px){
   .ex-grid{grid-template-columns:1fr}
@@ -203,6 +208,7 @@ body.paged:not(.graded) .q-text{font-size:18px}
     <div class="spacer"></div>
     <span id="progress" class="chip hidden"></span>
     <span id="timer" class="chip hidden" aria-live="polite"></span>
+    <button id="pauseBtn" class="btn ghost hidden" title="Arrêter le chronomètre">⏸ Pause</button>
     <button id="submitTop" class="btn hidden">Remettre ma copie</button>
     <button id="themeBtn" class="icon-btn" title="Changer de thème" aria-label="Changer de thème">◐</button>
   </div>
@@ -226,6 +232,15 @@ body.paged:not(.graded) .q-text{font-size:18px}
       <button id="mCancel" class="btn ghost">Continuer l'épreuve</button>
       <button id="mOk" class="btn">Oui, remettre ma copie</button>
     </div>
+  </div>
+</div>
+
+<div id="pauseOverlay" class="modal-bg pause-bg hidden" role="dialog" aria-modal="true" aria-labelledby="pTitle">
+  <div class="modal pause-box">
+    <h3 id="pTitle">Épreuve en pause</h3>
+    <p>Le chronomètre est arrêté et les questions sont masquées. Temps restant :</p>
+    <div class="pause-time" id="pauseTime"></div>
+    <div class="acts"><button id="resumeBtn" class="btn">▶ Reprendre l'épreuve</button></div>
   </div>
 </div>
 
@@ -304,7 +319,7 @@ function renderShell(){
         <li>Les questions sont classées par <b>difficulté croissante</b> : ne restez pas bloqué sur une question.</li>
         <li>Les questions s'affichent <b>une par une</b>. La grille sous la question permet de revenir sur une question ; vous pouvez aussi utiliser les touches A, B, C, D et les flèches ← →.</li>
         <li>Une réponse fausse ou absente vaut 0 point : il n'y a <b>pas de points négatifs</b>. Répondez à toutes les questions.</li>
-        <li>Le chronomètre démarre dès que vous cliquez sur « Commencer ». À la fin des ${EXAM.durationMin} minutes, la copie est remise automatiquement.</li>
+        <li>Le chronomètre démarre dès que vous cliquez sur « Commencer ». À la fin des ${EXAM.durationMin} minutes, la copie est remise automatiquement. Le bouton <b>⏸ Pause</b> arrête le chronomètre (les questions sont alors masquées).</li>
         <li>Dictionnaires et traducteurs interdits — jouez le jeu comme le jour de l'examen !</li>
       </ul>
     </div>
@@ -326,7 +341,7 @@ function renderShell(){
         <li>Pour chaque question, choisissez la forme ou la phrase correcte. <b>Une seule réponse</b> est correcte ${letterRule}.</li>
         <li>Toutes les questions portent sur <b>${EXAM.topic}</b>, mais les pièges changent : lisez toute la phrase (temps, connecteurs, sujet) avant de choisir.</li>
         <li>Les questions s'affichent <b>une par une</b> et deviennent progressivement plus difficiles. Touches A, B, C, D et flèches ← → disponibles.</li>
-        <li>À la fin des ${EXAM.durationMin} minutes, la copie est remise automatiquement. La correction explique chaque réponse et chaque piège.</li>
+        <li>À la fin des ${EXAM.durationMin} minutes, la copie est remise automatiquement. Le bouton <b>⏸ Pause</b> arrête le chronomètre (les questions sont alors masquées). La correction explique chaque réponse et chaque piège.</li>
       </ul>
     </div>
     <div class="prof">« ${c.profQuote || "Avant de répondre, dites-vous la règle à voix basse : quel est l'indice dans la phrase qui impose ce temps ou ce mode ?"} » — Votre professeur</div>
@@ -347,7 +362,7 @@ function renderShell(){
         <li>Lisez attentivement chaque document, puis répondez aux questions.</li>
         <li>Pour chaque question, <b>une seule réponse</b> est correcte ${letterRule}.</li>
         <li>Une réponse fausse ou absente vaut 0 point : il n'y a <b>pas de points négatifs</b>. Répondez à toutes les questions.</li>
-        <li>Le chronomètre démarre dès que vous cliquez sur « Commencer ». À la fin des ${EXAM.durationMin} minutes, la copie est remise automatiquement.</li>
+        <li>Le chronomètre démarre dès que vous cliquez sur « Commencer ». À la fin des ${EXAM.durationMin} minutes, la copie est remise automatiquement. Le bouton <b>⏸ Pause</b> arrête le chronomètre (les questions sont alors masquées).</li>
         <li>Dictionnaires et traducteurs interdits — jouez le jeu comme le jour de l'examen !</li>
       </ul>
     </div>
@@ -449,7 +464,9 @@ function paintNav(){
 }
 
 /* ---------- Timer ---------- */
-function remaining(){ return Math.max(0, DURATION - Math.floor((Date.now() - state.start) / 1000)); }
+/* Time used, in seconds, without the pauses (state.paused = ms already paused, state.pausedAt = start of the current pause) */
+function used(){ const now = Date.now(); return Math.floor((now - state.start - (state.paused || 0) - (state.pausedAt ? now - state.pausedAt : 0)) / 1000); }
+function remaining(){ return Math.max(0, DURATION - used()); }
 function showTime(sec){
   const m = String(Math.floor(sec / 60)).padStart(2, '0'), s = String(sec % 60).padStart(2, '0');
   const t = $('#timer');
@@ -465,12 +482,36 @@ function startTimer(){
   tick = setInterval(step, 1000);
 }
 
+/* ---------- Pause ---------- */
+function pauseExam(){
+  if (state.submitted || state.pausedAt || !state.start) return;
+  state.pausedAt = Date.now(); save();
+  clearInterval(tick);
+  closeModal();
+  showPause();
+}
+function showPause(){
+  const r = remaining();
+  $('#pauseTime').textContent = `${String(Math.floor(r / 60)).padStart(2, '0')}:${String(r % 60).padStart(2, '0')}`;
+  $('#pauseOverlay').classList.remove('hidden');
+  $('#resumeBtn').focus();
+}
+function endPause(){
+  if (state.pausedAt){ state.paused = (state.paused || 0) + (Date.now() - state.pausedAt); state.pausedAt = null; save(); }
+}
+function resumeExam(){
+  endPause();
+  $('#pauseOverlay').classList.add('hidden');
+  startTimer();
+}
+
 /* ---------- Start ---------- */
 function startExam(resume){
-  if (!resume){ state = { answers: {}, start: Date.now(), submitted: false, elapsed: 0 }; save(); }
+  if (!resume){ state = { answers: {}, start: Date.now(), submitted: false, elapsed: 0, paused: 0, pausedAt: null }; save(); }
+  endPause();   // a test left in pause restarts when the student comes back to it
   $('#cover').classList.add('hidden');
   $('#exam').classList.remove('hidden');
-  ['#progress', '#timer', '#submitTop'].forEach(s => $(s).classList.remove('hidden'));
+  ['#progress', '#timer', '#pauseBtn', '#submitTop'].forEach(s => $(s).classList.remove('hidden'));
   Object.keys(state.answers).forEach(id => paintSelection(+id));
   if (PAGED){
     document.body.classList.add('paged');
@@ -497,14 +538,14 @@ function closeModal(){ $('#modal').classList.add('hidden'); }
 function grade(auto){
   if (!state.submitted){
     state.submitted = true;
-    state.elapsed = Math.min(DURATION, Math.floor((Date.now() - state.start) / 1000));
+    state.elapsed = Math.min(DURATION, used());
     state.auto = !!auto;
     save();
   }
   clearInterval(tick);
   closeModal();
   document.body.classList.add('graded');
-  ['#timer', '#submitTop', '#progress'].forEach(s => $(s).classList.add('hidden'));
+  ['#timer', '#pauseBtn', '#submitTop', '#progress', '#pauseOverlay'].forEach(s => $(s).classList.add('hidden'));
   $('#footerSubmit').classList.add('hidden');
   $('#qnav').classList.add('hidden');
   document.querySelectorAll('.q.cur').forEach(c => c.classList.remove('cur'));
@@ -705,6 +746,7 @@ function renderResults(total, perEx, dots){
 function restart(){
   clear();
   state = { answers: {}, start: null, submitted: false, elapsed: 0 };
+  $('#pauseOverlay').classList.add('hidden');
   document.body.classList.remove('graded');
   $('#results').classList.add('hidden');
   $('#exam').classList.add('hidden');
@@ -730,12 +772,15 @@ $('#themeBtn').addEventListener('click', () => {
   root.dataset.theme = dark ? 'light' : 'dark';
 });
 $('#submitTop').addEventListener('click', askSubmit);
+$('#pauseBtn').addEventListener('click', pauseExam);
+$('#resumeBtn').addEventListener('click', resumeExam);
 $('#submitBottom').addEventListener('click', askSubmit);
 $('#mCancel').addEventListener('click', closeModal);
 $('#mOk').addEventListener('click', () => grade(false));
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') return closeModal();
+  if (state.pausedAt) return;
   if (!PAGED || state.submitted || $('#exam').classList.contains('hidden') || !$('#modal').classList.contains('hidden')) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'ArrowRight') return go(cur + 1);
@@ -753,7 +798,7 @@ if (saved && saved.start){
   else if (remaining() > 0){
     resumable = true;
     $('#startBtn').textContent = "Reprendre l'épreuve en cours";
-    $('#resumeNote').innerHTML = `Une épreuve est en cours (${Object.keys(state.answers).length} réponse(s), ${Math.ceil(remaining() / 60)} min restantes). <a href="#" id="newExam">Recommencer à zéro</a>`;
+    $('#resumeNote').innerHTML = `Une épreuve est ${state.pausedAt ? 'en pause' : 'en cours'} (${Object.keys(state.answers).length} réponse(s), ${Math.ceil(remaining() / 60)} min restantes). <a href="#" id="newExam">Recommencer à zéro</a>`;
     $('#resumeNote').classList.remove('hidden');
     $('#newExam').addEventListener('click', e => { e.preventDefault(); restart(); });
   } else grade(true);
