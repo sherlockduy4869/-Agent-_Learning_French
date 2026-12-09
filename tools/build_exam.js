@@ -6,7 +6,8 @@
  *   node tools/build_exam.js DELF/B1/07-11-2026/DELF_B1_001.data.js --test   # + headless-Chrome smoke test
  *
  * Layout: DELF/<LEVEL>/<DD-MM-YYYY>/DELF_<LEVEL>_NNN.data.js (one folder per creation day, NNN = that day's counter),
- *         TCF_Grammar/<LEVEL>/<DD-MM-YYYY>/TCF_<LEVEL>_NNN.data.js for TCF papers (data field test: "TCF").
+ *         TCF_Grammar/<LEVEL>/<DD-MM-YYYY>/TCF_<LEVEL>_NNN.data.js for TCF papers (data field test: "TCF"),
+ *         Grammar_Drills/<Topic>/<DD-MM-YYYY>/<Topic>_NNN.data.js for one-topic drills (test: "DRILL", no level).
  *
  * Output: the same path with ".data.js" replaced by ".html".
  * Exits with code 1 (and builds nothing) if validation finds an error.
@@ -21,6 +22,7 @@ const ENGINE = path.join(__dirname, 'exam_engine.html');
 //   (blueprints: .claude/agents/delf-<level>-exam-builder.md). A level without a blueprint only gets the generic checks.
 // TCF tout public "Maîtrise des structures de la langue": 18 MCQs with 4 options, no document; mix = CEFR level of the items
 //   (blueprints: .claude/agents/tcf-<level>-grammar-builder.md).
+// Grammar drill: 20 MCQs on one topic, no level (Grammar_Drills/<Topic>/syllabus.md; blueprint: .claude/agents/grammar-drill-builder.md).
 const SPECS = {
   DELF: {
     A2: { durationMin: 30, totalPoints: 25 },
@@ -34,6 +36,7 @@ const SPECS = {
     C1: { durationMin: 15, totalPoints: 18, questions: [18], options: 4, mix: { B1: 3, B2: 5, C1: 8, C2: 2 } },
     C2: { durationMin: 15, totalPoints: 18, questions: [18], options: 4, mix: { B2: 3, C1: 6, C2: 9 } },
   },
+  DRILL: { durationMin: 20, totalPoints: 20, questions: [20], options: 4 },
 };
 const CEFR = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 
@@ -53,17 +56,25 @@ const err = m => errors.push(m), warn = m => warnings.push(m);
 const strip = s => String(s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const words = s => strip(s).split(' ').filter(Boolean).length;
 
-for (const k of ['level', 'epreuve', 'sujet', 'durationMin', 'storeKey', 'exercises'])
+const TEST = exam.test || 'DELF';
+const isDrill = TEST === 'DRILL';
+const isTCF = TEST === 'TCF' || isDrill;   // MCQ layout without document (TCF paper or drill)
+for (const k of [...(isDrill ? ['topic'] : ['level']), 'epreuve', 'sujet', 'durationMin', 'storeKey', 'exercises'])
   if (exam[k] === undefined || exam[k] === '') err(`Missing top-level field "${k}"`);
 
-const TEST = exam.test || 'DELF';
-const isTCF = TEST === 'TCF';
 if (!SPECS[TEST]) err(`Unknown test "${TEST}" (expected one of ${Object.keys(SPECS).join(', ')})`);
-const spec = (SPECS[TEST] || {})[exam.level];
+const spec = isDrill ? SPECS.DRILL : (SPECS[TEST] || {})[exam.level];
 if (SPECS[TEST] && !spec) err(`Unknown ${TEST} level "${exam.level}" (expected one of ${Object.keys(SPECS[TEST]).join(', ')})`);
 
-// File naming convention: DELF/<LEVEL>/<DD-MM-YYYY>/DELF_<LEVEL>_NNN.data.js (TCF: TCF_Grammar/<LEVEL>/<DD-MM-YYYY>/TCF_<LEVEL>_NNN.data.js)
-if (!new RegExp(`^${TEST}_[A-C][12]_\\d{3}\\.data\\.js$`).test(path.basename(abs)) || path.basename(abs).split('_')[1] !== exam.level)
+// File naming convention: DELF/<LEVEL>/<DD-MM-YYYY>/DELF_<LEVEL>_NNN.data.js (TCF: TCF_Grammar/<LEVEL>/<DD-MM-YYYY>/TCF_<LEVEL>_NNN.data.js,
+// drill: Grammar_Drills/<Topic>/<DD-MM-YYYY>/<Topic>_NNN.data.js)
+if (isDrill) {
+  const topicDir = path.basename(path.resolve(abs, '../..'));
+  if (!new RegExp(`^${topicDir}_\\d{3}\\.data\\.js$`).test(path.basename(abs)))
+    warn(`File name should be ${topicDir}_NNN.data.js (3-digit counter), got ${path.basename(abs)}`);
+  if (path.basename(path.resolve(abs, '../../..')) !== 'Grammar_Drills')
+    warn('Drill should sit in Grammar_Drills/<Topic>/<DD-MM-YYYY>/');
+} else if (!new RegExp(`^${TEST}_[A-C][12]_\\d{3}\\.data\\.js$`).test(path.basename(abs)) || path.basename(abs).split('_')[1] !== exam.level)
   warn(`File name should be ${TEST}_${exam.level}_NNN.data.js (3-digit counter), got ${path.basename(abs)}`);
 if (!/^\d{2}-\d{2}-\d{4}$/.test(path.basename(path.dirname(abs))))
   warn(`Exam folder should be named after its creation date (DD-MM-YYYY), got ${path.basename(path.dirname(abs))}`);
@@ -73,8 +84,8 @@ const todo = JSON.stringify(exam).match(/.{0,40}TODO.{0,40}/g);
 if (todo) err(`${todo.length} "TODO" placeholder(s) left, e.g. …${todo[0]}…`);
 
 // storeKey must be unique across all exams (it holds the saved progress)
-// Exam roots: DELF/<LEVEL>/… and TCF_Grammar/<LEVEL>/…
-const EXAM_ROOTS = ['DELF', 'TCF_Grammar'].map(d => path.join(__dirname, '..', d));
+// Exam roots: DELF/<LEVEL>/…, TCF_Grammar/<LEVEL>/… and Grammar_Drills/<Topic>/…
+const EXAM_ROOTS = ['DELF', 'TCF_Grammar', 'Grammar_Drills'].map(d => path.join(__dirname, '..', d));
 const dataFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
   const p = path.join(dir, e.name);
   return e.isDirectory() ? dataFiles(p) : e.name.endsWith('.data.js') ? [p] : [];
@@ -85,7 +96,7 @@ for (const other of EXAM_ROOTS.filter(d => fs.existsSync(d)).flatMap(dataFiles))
   if (m && m[1] === exam.storeKey) err(`storeKey "${exam.storeKey}" is already used by ${path.relative(process.cwd(), other)}`);
 }
 if (spec && spec.questions && (exam.exercises || []).length !== spec.questions.length)
-  err(`${exam.level} needs ${spec.questions.length} exercises, found ${(exam.exercises || []).length}`);
+  err(`${exam.level || 'A drill'} needs ${spec.questions.length} exercises, found ${(exam.exercises || []).length}`);
 
 let expectedId = 1, total = 0;
 (exam.exercises || []).forEach((ex, ei) => {
@@ -113,8 +124,9 @@ let expectedId = 1, total = 0;
     if (!isTCF && !evIds.has(q.id)) err(`${w}: no <span class="ev" data-q="${q.id}"> evidence in this exercise's document`);
     if (!q.quote) warn(`${w}: no "quote" (${isTCF ? 'the corrected sentence' : 'the justification excerpt'})`);
     if (isTCF) {
-      if (!CEFR.includes(q.lvl)) err(`${w}: "lvl" must be one of ${CEFR.join(', ')}`);
+      if (!isDrill && !CEFR.includes(q.lvl)) err(`${w}: "lvl" must be one of ${CEFR.join(', ')}`);
       if (!q.point) warn(`${w}: no "point" (the grammar point tested, used to vary later papers)`);
+      if (isDrill && !q.skill) warn(`${w}: no "skill" (the sub-skill of the topic, used for the results breakdown)`);
       if (!/class="gap"/.test(q.q) && !/[?:]\s*$/.test(strip(q.q))) warn(`${w}: no <span class="gap"></span> blank and not phrased as a question`);
     }
   });
@@ -127,7 +139,7 @@ let expectedId = 1, total = 0;
   }
   const nq = (ex.questions || []).length, nw = words(doc);
   if (spec && spec.questions && spec.questions[ei] !== undefined && nq !== spec.questions[ei])
-    err(`${where}: ${nq} questions, ${exam.level} blueprint expects ${spec.questions[ei]}`);
+    err(`${where}: ${nq} questions, ${exam.level || 'drill'} blueprint expects ${spec.questions[ei]}`);
   if (spec && spec.words && spec.words[ei] && (nw < spec.words[ei][0] || nw > spec.words[ei][1]))
     warn(`${where}: document ≈ ${nw} words, ${exam.level} blueprint expects ${spec.words[ei][0]}–${spec.words[ei][1]}`);
   if (!ex.theme) warn(`${where}: no "theme" (used to avoid repeating topics)`);
@@ -135,7 +147,7 @@ let expectedId = 1, total = 0;
 });
 
 // TCF: CEFR mix of the items and increasing difficulty
-if (isTCF && spec) {
+if (isTCF && spec && spec.mix) {
   const lvls = (exam.exercises || []).flatMap(e => (e.questions || []).map(q => q.lvl));
   const got = lvls.reduce((m, l) => (m[l] = (m[l] || 0) + 1, m), {});
   const want = Object.entries(spec.mix).map(([l, n]) => `${l}×${n}`).join(' ');
@@ -147,6 +159,14 @@ if (isTCF && spec) {
   console.log(`  Level mix: ${have}`);
 }
 
+// Drill: 3 to 6 sub-skills, so the results breakdown is meaningful
+if (isDrill) {
+  const sk = (exam.exercises || []).flatMap(e => (e.questions || []).map(q => q.skill)).filter(Boolean);
+  const nSk = new Set(sk).size;
+  if (sk.length && (nSk < 3 || nSk > 6)) warn(`${nSk} different "skill" values; use 3 to 6 sub-skills so the results breakdown is meaningful`);
+  console.log(`  Sub-skills: ${nSk}`);
+}
+
 // Answer-key balance: avoid a key that is mostly the same letter
 const keys = (exam.exercises || []).flatMap(e => (e.questions || []).map(q => q.a));
 const counts = keys.reduce((m, a) => (m[a] = (m[a] || 0) + 1, m), {});
@@ -155,7 +175,7 @@ if (maxShare > 0.5) warn(`Answer key is unbalanced: ${Math.round(maxShare * 100)
 
 if (spec) {
   if (total !== spec.totalPoints) err(`Total points = ${total}, expected ${spec.totalPoints}`);
-  if (exam.durationMin !== spec.durationMin) warn(`durationMin = ${exam.durationMin}, official ${exam.level} duration is ${spec.durationMin}`);
+  if (exam.durationMin !== spec.durationMin) warn(`durationMin = ${exam.durationMin}, official ${exam.level || 'drill'} duration is ${spec.durationMin}`);
 }
 
 warnings.forEach(w => console.warn('  ⚠ ' + w));
@@ -167,7 +187,9 @@ if (errors.length) {
 
 /* ---------------- Build ---------------- */
 const out = abs.replace(/\.data\.js$/, '.html');
-const title = isTCF
+const title = isDrill
+  ? `Entraînement ${exam.topic} ${String(exam.sujet).padStart(2, '0')}`
+  : isTCF
   ? `TCF ${exam.level} Structures de la langue ${String(exam.sujet).padStart(2, '0')}`
   : `${exam.level.startsWith('C') ? 'DALF' : 'DELF'} ${exam.level} ${exam.epreuve.replace(/^Compréhension des écrits$/, 'Compréhension écrite')} ${String(exam.sujet).padStart(2, '0')}`;
 const json = JSON.stringify(exam).replace(/<\/(script)/gi, '<\\/$1')

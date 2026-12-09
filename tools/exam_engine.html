@@ -2,6 +2,7 @@
 <!--
   DELF / TCF exam engine — DO NOT EDIT PER EXAM.
   EXAM.test = "TCF" switches to the TCF layout (no document, 4 options, CEFR-level results).
+  EXAM.test = "DRILL" uses the same paged layout for a one-topic grammar drill (EXAM.topic, no level; results per q.skill).
   tools/build_exam.js fills two placeholders with the exam's data:
     the TITLE marker inside <title>, and the EXAM_DATA marker after "const EXAM =".
   All exam content (documents, questions, corrections) lives in the *.data.js file.
@@ -247,10 +248,11 @@ const LEVELS = {
         master: "Vous comprenez finement les textes longs et complexes." }
 };
 const IS_TCF = EXAM.test === 'TCF';
+const IS_DRILL = EXAM.test === 'DRILL';
 const CEFR = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 const TCF_BANDS = { A1: '100–199', A2: '200–299', B1: '300–399', B2: '400–499', C1: '500–599', C2: '600–699' };
-const LV = IS_TCF ? { diploma: 'TCF' } : LEVELS[EXAM.level];
-const PAGED = IS_TCF;   // one question per screen
+const LV = IS_TCF ? { diploma: 'TCF' } : IS_DRILL ? { diploma: 'Entraînement' } : LEVELS[EXAM.level];
+const PAGED = IS_TCF || IS_DRILL;   // one question per screen
 const LETTERS = ['A', 'B', 'C', 'D', 'E'];
 const DURATION = EXAM.durationMin * 60;
 const STORE = EXAM.storeKey;
@@ -272,6 +274,8 @@ function clear(){ try { localStorage.removeItem(STORE); } catch(e){} }
 function renderShell(){
   $('#brand').innerHTML = IS_TCF
     ? `TCF tout public · ${EXAM.level} <small>${EXAM.epreuve} · ${TOTAL_Q} questions</small>`
+    : IS_DRILL
+    ? `Entraînement ciblé · ${EXAM.topic} <small>${TOTAL_Q} questions</small>`
     : `${LV.diploma} ${EXAM.level} <small>${EXAM.epreuve} · ${fmt(TOTAL_PTS)} points</small>`;
   const dur = EXAM.durationMin >= 60 && EXAM.durationMin % 60 === 0 ? `${EXAM.durationMin / 60} h` : `${EXAM.durationMin} min`;
   const maxOpts = Math.max(...ALL.map(q => q.o.length));
@@ -307,7 +311,28 @@ function renderShell(){
     <div class="prof">« ${c.profQuote || "Vous avez moins d'une minute par question. Lisez toute la phrase avant de regarder les choix : le sujet, le temps, les prépositions et les connecteurs autour du blanc vous donnent la réponse."} » — Votre professeur</div>
     <button id="startBtn" class="btn">Commencer l'épreuve</button>
     <p id="resumeNote" class="note hidden"></p>`;
-  $('#cover').innerHTML = IS_TCF ? tcfCover() : `
+  const drillCover = () => `
+    <div class="kicker">Entraînement ciblé · ${EXAM.topic} · Série ${EXAM.sujet}</div>
+    <h1>${EXAM.epreuve}</h1>
+    <p class="sub">${c.subtitle || `${TOTAL_Q} questions sur un seul point de grammaire, au format des questions du TCF, pour automatiser la règle.`}</p>
+    <div class="facts">
+      <div class="fact"><b>${dur}</b><span>Temps conseillé</span></div>
+      <div class="fact"><b>${TOTAL_Q}</b><span>Questions à choix multiple</span></div>
+      <div class="fact"><b>${new Set(ALL.map(q => q.skill || EXAM.topic)).size}</b><span>Emplois travaillés (des plus simples aux plus fins)</span></div>
+    </div>
+    <div class="consignes">
+      <h3>Consignes</h3>
+      <ul>
+        <li>Pour chaque question, choisissez la forme ou la phrase correcte. <b>Une seule réponse</b> est correcte ${letterRule}.</li>
+        <li>Toutes les questions portent sur <b>${EXAM.topic}</b>, mais les pièges changent : lisez toute la phrase (temps, connecteurs, sujet) avant de choisir.</li>
+        <li>Les questions s'affichent <b>une par une</b> et deviennent progressivement plus difficiles. Touches A, B, C, D et flèches ← → disponibles.</li>
+        <li>À la fin des ${EXAM.durationMin} minutes, la copie est remise automatiquement. La correction explique chaque réponse et chaque piège.</li>
+      </ul>
+    </div>
+    <div class="prof">« ${c.profQuote || "Avant de répondre, dites-vous la règle à voix basse : quel est l'indice dans la phrase qui impose ce temps ou ce mode ?"} » — Votre professeur</div>
+    <button id="startBtn" class="btn">Commencer l'entraînement</button>
+    <p id="resumeNote" class="note hidden"></p>`;
+  $('#cover').innerHTML = IS_TCF ? tcfCover() : IS_DRILL ? drillCover() : `
     <div class="kicker">Diplôme ${LV.diploma === 'DALF' ? 'approfondi' : "d'études"} en langue française · Épreuve blanche · Sujet ${EXAM.sujet}</div>
     <h1>${EXAM.epreuve} — Niveau ${EXAM.level}</h1>
     <p class="sub">${c.subtitle || "Sujet d'entraînement conforme au format QCM actuel de l'examen."}</p>
@@ -511,7 +536,7 @@ function grade(auto){
       : ok
         ? `<div class="status ok">✔ Bonne réponse : ${LETTERS[q.a]} (+${fmt(q.pts)} pt)</div>`
         : `<div class="status ko">✘ Vous avez répondu ${LETTERS[user]} — bonne réponse : ${LETTERS[q.a]} (0 / ${fmt(q.pts)} pt)</div>`;
-    const lvlTag = IS_TCF && q.lvl ? `<span class="lvl">Niveau ${q.lvl}</span>` : '';
+    const lvlTag = PAGED && q.lvl ? `<span class="lvl">Niveau ${q.lvl}</span>` : '';
     const fb = card.querySelector('.fb');
     fb.innerHTML = `${status.replace(/<\/div>$/, lvlTag + '</div>')}
       ${q.quote ? `<blockquote>${q.quote}</blockquote>` : ''}
@@ -595,11 +620,53 @@ function tcfResults(total, dots, timeNote){
     </div>`;
 }
 
+/* Drill: score per sub-skill (q.skill) of the topic, verdict on the success rate. */
+function drillResults(total, dots, timeNote){
+  const skills = [...new Set(ALL.map(q => q.skill || EXAM.topic))].map(k => {
+    const qs = ALL.filter(q => (q.skill || EXAM.topic) === k);
+    return { k, n: qs.length, ok: qs.filter(q => state.answers[q.id] === q.a).length };
+  });
+  const r = total / TOTAL_PTS;
+  const weak = skills.filter(s => s.ok / s.n < 0.6).map(s => `<b>${s.k}</b>`);
+  const v = r >= 0.85
+    ? { cls: 'good', tag: 'Acquis', title: `Excellent ! ${EXAM.topic} : point bien maîtrisé.`,
+        text: 'Revenez à ce point dans une semaine avec une nouvelle série, pour vérifier que la règle est bien fixée.' }
+    : r >= 0.6
+      ? { cls: 'warn', tag: 'En cours d\'acquisition', title: 'Bonne base, mais certains emplois résistent encore.',
+          text: weak.length ? `À retravailler en priorité : ${weak.join(', ')}. Relisez les conseils du professeur, puis refaites une série sur ce point.` : 'Relisez les explications des questions manquées, puis refaites une série sur ce point.' }
+      : { cls: 'bad', tag: 'À revoir', title: 'La règle n\'est pas encore automatisée.',
+          text: `Relisez toutes les corrections ci-dessous et notez chaque règle dans votre carnet${weak.length ? ` (surtout : ${weak.join(', ')})` : ''}. Refaites ensuite une nouvelle série sur ce point.` };
+  $('#results').innerHTML = `
+    <div class="res-top">
+      <div class="score">${fmt(total)}<small> / ${fmt(TOTAL_PTS)}</small></div>
+      <div class="verdict">
+        <span class="tag ${v.cls}">${v.tag}</span>
+        <h2>${v.title}</h2>
+        <p>${v.text}</p>
+      </div>
+    </div>
+    <div class="breakdown">
+      ${skills.map(s => `
+        <div class="bd">
+          <div class="t">${s.k}</div>
+          <div class="v">${s.ok} / ${s.n}</div>
+          <div class="meter"><i style="width:${(s.ok / s.n) * 100}%"></i></div>
+        </div>`).join('')}
+    </div>
+    <div class="grid-dots" aria-label="Accès rapide aux questions">${dots.join('')}</div>
+    <p class="note">${timeNote}<br>
+    Repère : 85 % de bonnes réponses ou plus = point acquis ; entre 60 et 85 % = en cours d'acquisition ; moins de 60 % = à revoir.</p>
+    <div class="res-actions">
+      <a class="btn" href="#q1">Lire la correction</a>
+      <button class="btn ghost" id="restart">Recommencer la série</button>
+    </div>`;
+}
+
 function renderResults(total, perEx, dots){
-  if (IS_TCF){
+  if (PAGED){
     const nOk = ALL.filter(q => state.answers[q.id] === q.a).length;
     const mins = Math.floor(state.elapsed / 60), secs = state.elapsed % 60;
-    tcfResults(total, dots, `${nOk} bonne${nOk > 1 ? 's' : ''} réponse${nOk > 1 ? 's' : ''} sur ${TOTAL_Q} · Temps utilisé : ${mins} min ${String(secs).padStart(2, '0')} s${state.auto ? ' (copie remise automatiquement à la fin du temps)' : ''}.`);
+    (IS_DRILL ? drillResults : tcfResults)(total, dots, `${nOk} bonne${nOk > 1 ? 's' : ''} réponse${nOk > 1 ? 's' : ''} sur ${TOTAL_Q} · Temps utilisé : ${mins} min ${String(secs).padStart(2, '0')} s${state.auto ? ' (copie remise automatiquement à la fin du temps)' : ''}.`);
     $('#results').classList.remove('hidden');
     $('#restart').addEventListener('click', restart);
     return;
