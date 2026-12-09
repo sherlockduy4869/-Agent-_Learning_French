@@ -25,7 +25,8 @@ Never reveal an exam's answers, answer key or traps until the student has taken 
 Shortcuts: `/new-exam-delf B1 [theme]` or `/new-exam-delf B2 [theme]` chooses the DELF agent based on the first argument;
 `/new-tcf-grammar <B1|B2|C1|C2> [focus or theme]` chooses the TCF grammar agent the same way.
 Grammar drills, one command per topic, no level (basic to advanced uses in each drill): `/drill-subjonctif`, `/drill-conditionnel-present`,
-`/drill-conditionnel-passe`, `/drill-imparfait`, `/drill-plus-que-parfait`, `/drill-antecedent` `[focus or theme]`.
+`/drill-conditionnel-passe`, `/drill-imparfait`, `/drill-plus-que-parfait`, `/drill-antecedent`, `/drill-futurs-irreguliers`,
+`/drill-prepositions-verbes`, `/drill-opposition-concession`, `/drill-relatifs-composes`, `/drill-connecteurs-logiques` `[focus or theme]`.
 
 ## Structure
 - `tools/exam_engine.html`: shared page engine (do not edit per exam).

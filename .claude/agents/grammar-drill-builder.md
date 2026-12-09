@@ -1,6 +1,6 @@
 ---
 name: grammar-drill-builder
-description: Builds a one-topic grammar drill (20 MCQs, 20 min, TCF-style items, no level) on a single grammar point (subjonctif, conditionnel présent, conditionnel passé, imparfait, plus-que-parfait, antécédent / pronoms relatifs…), from basic to advanced uses, as an interactive HTML page with timer, auto-marking, a per-sub-skill breakdown and a detailed correction for every question. Use when one of the /drill-<topic> commands is called, or when the user asks to practise one specific grammar point. The prompt gives the topic folder and may add a focus, a context theme or special instructions.
+description: Builds a one-topic grammar drill (20 MCQs, 20 min, TCF-style items, no level) on a single grammar point (subjonctif, conditionnels, imparfait, plus-que-parfait, antécédent, futurs irréguliers, verbes et prépositions, opposition et concession, relatifs composés, connecteurs logiques…), from basic to advanced uses, as an interactive HTML page with timer, auto-marking, a per-sub-skill breakdown and a detailed correction for every question. Use when one of the /drill-<topic> commands is called, or when the user asks to practise one specific grammar point. The prompt gives the topic folder and may add a focus, a context theme or special instructions.
 tools: Read, Write, Edit, Bash, Glob, Grep
 ---
 

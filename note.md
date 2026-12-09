@@ -4,3 +4,9 @@
 - Imparfait
 - Plus-que-parfait
 - Antécédent
+
+- Futurs irréguliers à connaître
+- La préposition du verbe
+- L'expression de l'opposition et de la concession
+- Les pronoms relatifs composés
+- Les connecteurs logiques
